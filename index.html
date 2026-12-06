@@ -31,6 +31,7 @@
   .note { font-size:12px; color:var(--muted); }
   ol.steps { margin:6px 0 10px; padding-left:20px; font-size:14px; }
   ol.steps li { margin:3px 0; }
+  .pastemsg { margin-top:8px; padding:8px 10px; border-radius:8px; background:#fffaeb; color:#93370d; font-size:13px; }
   .os { display:none; }
   .os.show { display:block; }
   @media (max-width:640px){ .hide-sm { display:none; } }
@@ -72,6 +73,7 @@
       <button id="clearText" type="button">クリア</button>
       <span class="muted">入力すると自動で照合します</span>
     </div>
+    <div id="pasteMsg" class="pastemsg" hidden></div>
   </section>
 
   <section class="card" id="resultCard">
@@ -235,18 +237,40 @@ function runMatch() { render(findMatches($("text").value)); }
 })();
 
 /* ---------- イベント ---------- */
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function showPasteMsg(msg) {
+  const el = $("pasteMsg");
+  el.textContent = msg;
+  el.hidden = !msg;
+}
+const MANUAL = "入力欄を長押しして「ペースト（貼り付け）」を選んでください。";
 $("paste").addEventListener("click", async () => {
-  try {
-    const clip = await navigator.clipboard.readText();
-    if (!clip.trim()) throw new Error("empty");
-    const t = $("text");
-    t.value = (t.value.trim() ? t.value.replace(/\s*$/, "\n") : "") + clip;
-    runMatch();
-    $("resultCard").scrollIntoView({ behavior: "smooth" });
-  } catch {
-    $("text").focus();
-    alert("自動で貼り付けできませんでした。入力欄を長押しして「ペースト」を選んでください。");
+  showPasteMsg("");
+  // LINE などのアプリ内ブラウザや古いブラウザはクリップボード読み取りに対応していない
+  if (!navigator.clipboard || !navigator.clipboard.readText) {
+    showPasteMsg("このブラウザでは自動貼り付けが使えません。" + MANUAL + "（Safari や Chrome で開くと使える場合があります）");
+    return;
   }
+  if (IS_IOS) showPasteMsg("ボタンの近くに出る「ペースト」の吹き出しをタップしてください。");
+  let clip;
+  try {
+    clip = await navigator.clipboard.readText();
+  } catch (err) {
+    console.warn(err);
+    showPasteMsg(IS_IOS
+      ? "貼り付けがキャンセルされました。ボタンを押した後に出る「ペースト」の吹き出しをタップするか、" + MANUAL
+      : "クリップボードの読み取りが許可されませんでした。表示される許可の確認で「許可」を選ぶか、" + MANUAL);
+    return;
+  }
+  if (!clip || !clip.trim()) {
+    showPasteMsg("クリップボードに文字がありません。先に薬品名の文字をコピーしてから押してください（画像のコピーは貼り付けできません）。");
+    return;
+  }
+  showPasteMsg("");
+  const t = $("text");
+  t.value = (t.value.trim() ? t.value.replace(/\s*$/, "\n") : "") + clip;
+  runMatch();
+  $("resultCard").scrollIntoView({ behavior: "smooth" });
 });
 $("clearText").addEventListener("click", () => { $("text").value = ""; runMatch(); });
 
