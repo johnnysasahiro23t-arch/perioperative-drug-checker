@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>周術期 休薬チェッカー</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#667085; --accent:#2563eb; --warn:#b42318; --warnbg:#fef3f2; --ok:#067647; --line:#e4e7ec; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:14px 16px; }
+  header h1 { margin:0; font-size:18px; }
+  header p { margin:4px 0 0; font-size:12px; color:var(--warn); }
+  main { max-width:900px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .card h2 { margin:0 0 10px; font-size:15px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button, .btn { appearance:none; border:1px solid var(--line); background:#fff; padding:10px 14px; border-radius:8px; font-size:14px; cursor:pointer; color:var(--text); }
+  button.primary, .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=file] { display:none; }
+  #preview { max-width:100%; max-height:320px; border-radius:8px; display:none; margin-top:10px; border:1px solid var(--line); }
+  textarea { width:100%; min-height:90px; font-size:14px; padding:8px; border:1px solid var(--line); border-radius:8px; font-family:inherit; }
+  .muted { color:var(--muted); font-size:12px; }
+  #status { font-size:13px; color:var(--muted); min-height:1.5em; }
+  progress { width:100%; height:8px; display:none; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:#f9fafb; font-weight:600; white-space:nowrap; }
+  td.period { font-weight:700; color:var(--warn); white-space:normal; min-width:90px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:99px; background:#eef4ff; color:#3538cd; margin:1px 2px 1px 0; }
+  .tag.fuzzy { background:#fffaeb; color:#b54708; }
+  .summary { padding:10px 12px; border-radius:8px; font-size:14px; margin-bottom:10px; }
+  .summary.hit { background:var(--warnbg); color:var(--warn); }
+  .summary.none { background:#ecfdf3; color:var(--ok); }
+  details summary { cursor:pointer; font-size:13px; color:var(--muted); }
+  pre { white-space:pre-wrap; word-break:break-all; font-size:12px; background:#f9fafb; padding:8px; border-radius:6px; max-height:200px; overflow:auto; }
+  label.inline { font-size:13px; display:flex; align-items:center; gap:6px; }
+  input[type=password], input[type=text] { padding:8px; border:1px solid var(--line); border-radius:8px; font-size:13px; flex:1; min-width:200px; }
+  .note { font-size:12px; color:var(--muted); }
+  @media (max-width:640px){ .hide-sm { display:none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>周術期 休薬チェッカー</h1>
+  <p>休薬期間は「目安」です。最終判断は主治医が患者の状態に応じて行ってください。手術当日の休薬は麻酔科指示に従ってください。</p>
+</header>
+<main>
+  <section class="card">
+    <h2>1. 画像を読み込む</h2>
+    <div class="row">
+      <label class="btn primary" for="camera">📷 写真を撮る</label>
+      <input id="camera" type="file" accept="image/*" capture="environment">
+      <label class="btn" for="file">🖼 画像を選ぶ</label>
+      <input id="file" type="file" accept="image/*">
+    </div>
+    <img id="preview" alt="プレビュー">
+    <div style="margin-top:12px">
+      <div class="row">
+        <label class="inline"><input type="radio" name="engine" value="tesseract" checked> 端末内OCR（無料・画像は外部送信しない）</label>
+        <label class="inline"><input type="radio" name="engine" value="claude"> Claude で読み取り（高精度・APIキー必要）</label>
+      </div>
+      <div id="claudeOpts" class="row" style="margin-top:8px; display:none">
+        <input id="apiKey" type="password" placeholder="Anthropic API キー（この端末のブラウザにのみ保存）" autocomplete="off">
+        <button id="clearKey" type="button">キーを消去</button>
+        <div class="note" style="width:100%">画像は Anthropic の API に送信されます。患者氏名など個人情報が写っていない画像を使ってください。</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="run" class="primary" disabled>読み取って照合</button>
+    </div>
+    <progress id="prog" max="1" value="0"></progress>
+    <div id="status"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. 読み取り結果（手入力・修正も可）</h2>
+    <textarea id="text" placeholder="OCR結果がここに入ります。薬品名を直接入力・貼り付けしても照合できます（例：バイアスピリン、エリキュース）"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="match" type="button">このテキストで照合</button>
+      <span class="muted">入力すると自動で再照合します</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. 休薬が必要な薬剤</h2>
+    <div id="results"><p class="muted">まだ照合していません。</p></div>
+  </section>
+
+  <p class="note">データ出典：周術期に休薬が必要な薬剤一覧 6版（2024年7月16日作成 医療安全推進室）全85項目。<span class="tag fuzzy">類似</span> は読み取り誤りを考慮したあいまい一致です。必ず実物の薬剤名と照合してください。</p>
+</main>
+
+<script src="drugs.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+"use strict";
+
+/* ---------- 正規化 ---------- */
+function normalize(s) {
+  return (s || "")
+    .normalize("NFKC")
+    .replace(/[ぁ-ゖ]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60)) // ひらがな→カタカナ
+    .replace(/[\-‐‑‒–—―ｰ−~〜～]/g, "ー")
+    .replace(/\(注\)/g, "")
+    .replace(/[\s　・･\/／()（）「」『』\[\]【】,，、。.・:：;；"'`]/g, "")
+    .toUpperCase();
+}
+
+const SALT_RE = /(エタンスルホン酸塩|メタンスルホン酸塩|トシル酸塩水和物|トシル酸塩|酒石酸塩|リンゴ酸塩|メシル酸塩|クエン酸塩|塩酸塩水和物|塩酸塩|硫酸塩|酢酸塩|水和物|ナトリウム|カリウム|カルシウム)$/;
+const FORM_RE = /(配合錠|膣用錠|膣錠|錠|テープ|カプセル|細粒|顆粒)$/;
+
+/* ---------- 検索キー構築 ---------- */
+const KEYS = []; // {key, drug, label, kind}
+(function buildKeys() {
+  const seen = new Set();
+  const add = (raw, drug, kind) => {
+    const label = raw.replace(/（注）|\(注\)/g, "").trim();
+    const variants = new Set([normalize(label)]);
+    const noForm = normalize(label).replace(FORM_RE, "");
+    if (noForm.length >= 3) variants.add(noForm);
+    if (kind === "成分") {
+      const core = normalize(label).replace(SALT_RE, "");
+      if (core.length >= 4) variants.add(core);
+    }
+    for (const v of variants) {
+      if (v.length < 3) continue;
+      const id = drug.n + "|" + v;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      KEYS.push({ key: v, drug, label, kind });
+    }
+  };
+  for (const d of window.DRUGS) {
+    d.b.forEach(x => add(x, d, "先発品"));
+    d.g.forEach(x => add(x, d, "後発品"));
+    add(d.i.replace(/（.*?）/g, ""), d, "成分");
+    (d.a || []).forEach(x => add(x, d, "成分"));
+  }
+  KEYS.sort((a, b) => b.key.length - a.key.length);
+})();
+
+/* ---------- あいまい一致 ---------- */
+function lev(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      rowMin = Math.min(rowMin, cur[j]);
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function findMatches(rawText) {
+  const text = normalize(rawText);
+  const hits = []; // {start,end,keyObj,fuzzy,found}
+  for (const k of KEYS) {
+    let idx = text.indexOf(k.key);
+    let exact = false;
+    while (idx !== -1) {
+      exact = true;
+      hits.push({ start: idx, end: idx + k.key.length, k, fuzzy: false, found: k.key });
+      idx = text.indexOf(k.key, idx + 1);
+    }
+    if (exact) continue;
+    // OCR誤読対策：5文字以上のキーはあいまい一致
+    const L = k.key.length;
+    if (L < 5) continue;
+    const maxD = L >= 8 ? 2 : 1;
+    let best = null;
+    for (let w = L - maxD; w <= L + maxD; w++) {
+      if (w < 4) continue;
+      for (let s = 0; s + w <= text.length; s++) {
+        const sub = text.substr(s, w);
+        if (sub[0] !== k.key[0] && sub[w - 1] !== k.key[L - 1]) continue;
+        const d = lev(sub, k.key, maxD);
+        if (d <= maxD && (!best || d < best.d)) best = { d, s, w, sub };
+      }
+    }
+    if (best) hits.push({ start: best.s, end: best.s + best.w, k, fuzzy: true, found: best.sub });
+  }
+  // 他のキーの一致範囲に完全に含まれる短い一致は除外（例：エストラジオール ⊂ エチニルエストラジオール）
+  const kept = hits.filter(h => !hits.some(o =>
+    o !== h && !o.fuzzy && o.k.drug.n !== h.k.drug.n &&
+    o.start <= h.start && o.end >= h.end && (o.end - o.start) > (h.end - h.start)));
+  // あいまい一致は、同じ位置に完全一致があれば捨てる
+  const final = kept.filter(h => !h.fuzzy || !kept.some(o => !o.fuzzy && o.start < h.end && h.start < o.end));
+  // 薬剤ごとに集約
+  const byDrug = new Map();
+  for (const h of final) {
+    const n = h.k.drug.n;
+    if (!byDrug.has(n)) byDrug.set(n, { drug: h.k.drug, terms: new Map(), fuzzyOnly: true });
+    const e = byDrug.get(n);
+    if (!h.fuzzy) e.fuzzyOnly = false;
+    const prev = e.terms.get(h.k.label);
+    if (!prev || (prev.fuzzy && !h.fuzzy)) e.terms.set(h.k.label, { kind: h.k.kind, fuzzy: h.fuzzy, found: h.found });
+  }
+  return [...byDrug.values()].sort((a, b) => (a.fuzzyOnly - b.fuzzyOnly) || (a.drug.n - b.drug.n));
+}
+
+/* ---------- 表示 ---------- */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function render(results) {
+  const el = document.getElementById("results");
+  if (!document.getElementById("text").value.trim()) { el.innerHTML = '<p class="muted">まだ照合していません。</p>'; return; }
+  if (!results.length) {
+    el.innerHTML = '<div class="summary none">一覧に該当する薬剤は見つかりませんでした。読み取り漏れがないか画像と見比べてください。</div>';
+    return;
+  }
+  const exactCount = results.filter(r => !r.fuzzyOnly).length;
+  let html = `<div class="summary hit">該当 ${exactCount} 件` + (results.length > exactCount ? `（ほか類似候補 ${results.length - exactCount} 件）` : "") + `</div>`;
+  html += `<table><thead><tr><th>No.</th><th>一致した薬品名</th><th class="hide-sm">成分名 / 分類</th><th>休薬期間（目安）</th><th class="hide-sm">備考</th></tr></thead><tbody>`;
+  for (const r of results) {
+    const d = r.drug;
+    const terms = [...r.terms.entries()].map(([label, t]) =>
+      `<span class="tag${t.fuzzy ? " fuzzy" : ""}" title="${esc(t.kind)}${t.fuzzy ? "／読み取り: " + esc(t.found) : ""}">${esc(label)}${t.fuzzy ? "（類似）" : ""}</span>`).join("");
+    html += `<tr><td>${d.n}</td><td>${terms}<div class="muted" style="display:none"></div></td>` +
+      `<td class="hide-sm">${esc(d.i)}<div class="muted">${esc(d.c)}</div></td>` +
+      `<td class="period">${esc(d.p)}</td><td class="hide-sm muted">${esc(d.note)}</td></tr>`;
+  }
+  html += `</tbody></table>`;
+  el.innerHTML = html;
+}
+
+function runMatch() { render(findMatches(document.getElementById("text").value)); }
+
+/* ---------- 画像読み込み ---------- */
+let currentFile = null;
+const statusEl = document.getElementById("status");
+const progEl = document.getElementById("prog");
+const setStatus = (msg) => { statusEl.textContent = msg; };
+
+function onFile(e) {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  currentFile = f;
+  const img = document.getElementById("preview");
+  img.src = URL.createObjectURL(f);
+  img.style.display = "block";
+  document.getElementById("run").disabled = false;
+  setStatus("画像を読み込みました。「読み取って照合」を押してください。");
+}
+document.getElementById("camera").addEventListener("change", onFile);
+document.getElementById("file").addEventListener("change", onFile);
+
+// 画像を縮小・（OCR用は）グレースケール化
+async function prepareImage(file, { maxSide, gray }) {
+  const bmp = await createImageBitmap(file);
+  let { width: w, height: h } = bmp;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  // 小さすぎる画像はOCR用に拡大
+  const up = gray && Math.max(w, h) < 1500 ? 1500 / Math.max(w, h) : 1;
+  const s = gray ? Math.max(scale, up) : scale;
+  w = Math.round(w * s); h = Math.round(h * s);
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(bmp, 0, 0, w, h);
+  if (gray) {
+    const d = ctx.getImageData(0, 0, w, h);
+    const p = d.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const y = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+      const v = Math.max(0, Math.min(255, (y - 128) * 1.4 + 128)); // コントラスト強調
+      p[i] = p[i + 1] = p[i + 2] = v;
+    }
+    ctx.putImageData(d, 0, 0);
+  }
+  return c;
+}
+
+/* ---------- 端末内OCR (Tesseract.js) ---------- */
+let worker = null;
+async function ocrTesseract(file) {
+  progEl.style.display = "block"; progEl.value = 0;
+  if (!worker) {
+    setStatus("OCRエンジンを準備中…（初回は日本語データのダウンロードに時間がかかります）");
+    worker = await Tesseract.createWorker(["jpn", "eng"], 1, {
+      logger: m => {
+        if (typeof m.progress === "number") progEl.value = m.progress;
+        if (m.status === "recognizing text") setStatus(`文字を認識中… ${Math.round(m.progress * 100)}%`);
+      }
+    });
+  }
+  const canvas = await prepareImage(file, { maxSide: 3000, gray: true });
+  setStatus("文字を認識中…");
+  const { data } = await worker.recognize(canvas);
+  progEl.style.display = "none";
+  return data.text;
+}
+
+/* ---------- Claude で読み取り ---------- */
+async function ocrClaude(file) {
+  const key = document.getElementById("apiKey").value.trim();
+  if (!key) throw new Error("API キーを入力してください。");
+  localStorage.setItem("anthropicKey", key);
+  const canvas = await prepareImage(file, { maxSide: 1600, gray: false });
+  const b64 = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+  setStatus("Claude が画像を読み取り中…");
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": key,
+      "anthropic-version": "2026-10-21",
+      "anthropic-beta": "server-side-fallback-2026-07-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify({
+      model: "claude-opus-5-5",
+      max_tokens: 4000,
+      output_config: { effort: "low" },
+      fallbacks: "default",
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: b64 } },
+          { type: "text", text:
+            "この画像（お薬手帳、処方箋、薬袋、薬のシートや箱など）に写っている医薬品名をすべて書き出してください。\n" +
+            "商品名・一般名・成分名を、画像に書かれている表記どおりに1行に1つずつ書いてください。規格（mg等）や剤形（錠・カプセル等）はそのまま含めて構いません。\n" +
+            "用法・日数・患者情報・病院名などの薬品名以外は書かないでください。説明や前置きも不要です。薬品名が見つからなければ「なし」とだけ書いてください。" }
+        ]
+      }]
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`API エラー (${res.status}): ${json.error?.message || res.statusText}`);
+  if (json.stop_reason === "refusal") throw new Error("Claude がこの画像の処理を辞退しました。端末内OCRをお試しください。");
+  const text = (json.content || []).filter(b => b.type === "text").map(b => b.text).join("\n").trim();
+  return text === "なし" ? "" : text;
+}
+
+/* ---------- イベント ---------- */
+const engineRadios = document.querySelectorAll('input[name=engine]');
+const claudeOpts = document.getElementById("claudeOpts");
+engineRadios.forEach(r => r.addEventListener("change", () => {
+  claudeOpts.style.display = document.querySelector('input[name=engine]:checked').value === "claude" ? "flex" : "none";
+}));
+document.getElementById("apiKey").value = localStorage.getItem("anthropicKey") || "";
+document.getElementById("clearKey").addEventListener("click", () => {
+  localStorage.removeItem("anthropicKey"); document.getElementById("apiKey").value = ""; setStatus("API キーを消去しました。");
+});
+
+document.getElementById("run").addEventListener("click", async () => {
+  if (!currentFile) return;
+  const btn = document.getElementById("run");
+  btn.disabled = true;
+  try {
+    const engine = document.querySelector('input[name=engine]:checked').value;
+    const text = engine === "claude" ? await ocrClaude(currentFile) : await ocrTesseract(currentFile);
+    document.getElementById("text").value = text;
+    runMatch();
+    setStatus("照合が完了しました。読み取り結果に誤りがあれば 2. で修正できます。");
+  } catch (err) {
+    console.error(err);
+    setStatus("エラー: " + err.message);
+    progEl.style.display = "none";
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+let timer = null;
+document.getElementById("text").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(runMatch, 300); });
+document.getElementById("match").addEventListener("click", runMatch);
+</script>
+</body>
+</html>
