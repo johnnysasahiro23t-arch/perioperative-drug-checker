@@ -244,6 +244,7 @@ function showPasteMsg(msg) {
   el.hidden = !msg;
 }
 const MANUAL = "入力欄を長押しして「ペースト（貼り付け）」を選んでください。";
+const BLOCKED_MSG = "このサイトのクリップボード読み取りがブロックされています。Chrome のアドレスバー左のアイコン（⚙ や 🔒）をタップ →「権限」→「クリップボード」を「許可」にして、ページを再読み込みしてください。すぐ使いたい場合は、" + MANUAL;
 $("paste").addEventListener("click", async () => {
   showPasteMsg("");
   // LINE などのアプリ内ブラウザや古いブラウザはクリップボード読み取りに対応していない
@@ -252,11 +253,22 @@ $("paste").addEventListener("click", async () => {
     return;
   }
   if (IS_IOS) showPasteMsg("ボタンの近くに出る「ペースト」の吹き出しをタップしてください。");
+  // Android Chrome などで一度「ブロック」すると、以後は確認なしで毎回拒否される
+  let perm = null;
+  if (!IS_IOS) { try { perm = (await navigator.permissions.query({ name: "clipboard-read" })).state; } catch {} }
+  if (perm === "denied") {
+    showPasteMsg(BLOCKED_MSG);
+    return;
+  }
+  if (perm === "prompt") showPasteMsg("画面に「クリップボードの表示を許可しますか？」と出たら「許可」を選んでください。");
   let clip;
   try {
     clip = await navigator.clipboard.readText();
   } catch (err) {
     console.warn(err);
+    let after = null;
+    if (!IS_IOS) { try { after = (await navigator.permissions.query({ name: "clipboard-read" })).state; } catch {} }
+    if (after === "denied") { showPasteMsg(BLOCKED_MSG); return; }
     showPasteMsg(IS_IOS
       ? "貼り付けがキャンセルされました。ボタンを押した後に出る「ペースト」の吹き出しをタップするか、" + MANUAL
       : "クリップボードの読み取りが許可されませんでした。表示される許可の確認で「許可」を選ぶか、" + MANUAL);
